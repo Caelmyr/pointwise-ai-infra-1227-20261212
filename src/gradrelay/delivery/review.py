@@ -55,3 +55,31 @@ class DeliveryReview:
         return {"unresolved": [row for row in drift if row["window"] not in debts],
                 "declared_debt_windows": sorted(debts),
                 "retired_tokens": len(self.state["ledger"]["retired"])}
+
+    def evidence_accounts(self):
+        """Per consumed window: latest-received vs actually-adopted evidence.
+
+        Under the retain policy these can legitimately differ; whenever they do,
+        a matching evidence debt must be declared so parameters can never claim
+        to come from evidence that was not adopted.
+        """
+        from gradrelay.receipts.service import evidence
+        ledger = self.state["ledger"]
+        debts = {row["window"]: row for row in ledger["debts"]}
+        accounts = []
+        for row in ledger["steps"]:
+            window = row["window"]
+            latest = evidence(self.state["records"], window)
+            accounts.append({
+                "window": window,
+                "latest_received": {"fingerprint": latest["fingerprint"],
+                                    "revisions": latest["revisions"]},
+                "adopted": {"fingerprint": row["evidence"],
+                            "revisions": row.get("revisions", {}),
+                            "token": row["token"], "step": row["after"]["step"]},
+                "drift": latest["fingerprint"] != row["evidence"],
+                "declared_debt": debts.get(window)})
+        return {"strategy": "retain_trajectory_with_evidence_debt",
+                "accounts": accounts,
+                "debt_windows": sorted(debts),
+                "adjudication_events": list(ledger["adjudication_events"])}

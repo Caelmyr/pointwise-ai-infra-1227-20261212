@@ -16,9 +16,14 @@ class RelayInspection:
         coverage = coverage_report(self.state["definitions"], self.state["records"],
                                    len(self.state["optimizer"]["current"]["parameters"]))
         delivery = review(self.state)
+        delivery["evidence_accounts"] = self.evidence_accounts()
         return {"coverage": coverage, "delivery": delivery,
                 "record_revisions": len(self.state["records"]),
                 "aggregate_windows": sorted(self.state["aggregates"])}
+
+    def evidence_accounts(self):
+        from gradrelay.delivery.review import DeliveryReview
+        return DeliveryReview(self.state).evidence_accounts()
 
     def preview(self, requests):
         if not isinstance(requests, list) or len(requests) > 1000:

@@ -92,7 +92,55 @@ def fuzz(rounds, seed):
         result = partition_probe(rows, definitions, "w0", randomizer.randrange(2**31))
         if not result["passed"]:
             raise ValueError("partition comparison failed")
-    return {"passed": True, "rounds": rounds, "seed": seed}
+    adjudication = reconcile_fuzz(randomizer)
+    return {"passed": True, "rounds": rounds, "seed": seed,
+            "reconcile_fuzz": adjudication}
+
+def reconcile_fuzz(randomizer):
+    """Randomized retain-policy adjudication on a disposable database."""
+    import tempfile
+    from pathlib import Path
+    from gradrelay.control.service import dispatch
+    path = Path(tempfile.mkdtemp())/"fuzz.db"
+    dispatch(path, {"action": "init", "parameters": [10],
+                    "learning_rate": 1, "momentum": .5, "clip_norm": 100})
+    dispatch(path, {"action": "define",
+                    "window": {"name": "w0", "sequence": 0,
+                               "members": ["a", "b"], "dimension": 1}})
+    base = [{"window": "w0", "sample": "a", "gradient": [2.0], "revision": 1},
+            {"window": "w0", "sample": "b", "gradient": [4.0], "revision": 1}]
+    # shuffled, split transport of the same logical input
+    shuffled = base[:]
+    randomizer.shuffle(shuffled)
+    cut = randomizer.randrange(1, 2)
+    dispatch(path, {"action": "ingest", "records": shuffled[:cut]})
+    dispatch(path, {"action": "ingest", "records": shuffled[cut:]})
+    dispatch(path, {"action": "reduce", "window": "w0"})
+    receipt = dispatch(path, {"action": "apply", "window": "w0"})["result"]["receipt"]
+    # random series of legal higher revisions, each reconciled (some repeated)
+    events = 0
+    for revision in range(2, 2+randomizer.randrange(1, 5)):
+        gradient = [float(randomizer.randrange(-20, 20))]
+        dispatch(path, {"action": "ingest", "records": [
+            {"window": "w0", "sample": "b", "revision": revision,
+             "gradient": gradient}]})
+        dispatch(path, {"action": "reduce", "window": "w0"})
+        first = dispatch(path, {"action": "reconcile", "window": "w0"})["result"]
+        events += 1
+        repeat = dispatch(path, {"action": "reconcile", "window": "w0"})["result"]
+        if repeat["event_appended"] or repeat["training_steps_added"] != 0:
+            raise ValueError("reconcile not idempotent")
+    state = dispatch(path, {"action": "status"})["result"]
+    if state["optimizer"] != receipt["after"]:
+        raise ValueError("retain policy moved the published trajectory")
+    if len(state["adjudication_events"]) != events or state["delivery"]["consumed"] != 1:
+        raise ValueError("adjudication bookkeeping mismatch")
+    read_back = dispatch(path, {"action": "read", "token": receipt["token"]})["result"]
+    if read_back["status"] != "active" or read_back["receipt"]["token"] != receipt["token"]:
+        raise ValueError("published token semantics changed")
+    return {"events": events, "debt_windows": state["delivery"]["pending_debts"],
+            "parameters": state["optimizer"]["parameters"],
+            "velocity": state["optimizer"]["velocity"], "step": state["optimizer"]["step"]}
 
 def main():
     parser = argparse.ArgumentParser(description="Gradient window training relay")

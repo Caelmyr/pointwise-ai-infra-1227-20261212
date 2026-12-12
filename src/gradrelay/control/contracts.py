@@ -10,8 +10,14 @@ def initialized(value):
     return value
 
 def initial(request):
-    optimizer = optimizer_initialize(request.get("parameters", [10.0]), request.get("config", {
-        "learning_rate": 1.0, "momentum": 0.5, "clip_norm": 100.0}))
+    config = request.get("config")
+    if config is None:
+        # Top-level convenience fields (README CLI form); defaults preserve the
+        # historical zero-argument `{"action":"init"}` behavior.
+        config = {"learning_rate": request.get("learning_rate", 1.0),
+                  "momentum": request.get("momentum", 0.5),
+                  "clip_norm": request.get("clip_norm", 100.0)}
+    optimizer = optimizer_initialize(request.get("parameters", [10.0]), config)
     return {"records": [], "definitions": [], "aggregates": {},
             "optimizer": optimizer, "ledger": ledger_initialize()}
 
